@@ -7,6 +7,8 @@ use std::{
   str::FromStr,
 };
 
+use percent_encoding::{utf8_percent_encode, AsciiSet, CONTROLS};
+
 use crate::Runtime;
 
 use serde::{de::Error as DeError, Deserialize, Deserializer, Serialize};
@@ -15,6 +17,117 @@ use serde_repr::{Deserialize_repr, Serialize_repr};
 pub(crate) mod plugin;
 
 use crate::error::*;
+
+/// The set of characters that need to be percent-encoded in a URL path.
+/// This follows JavaScript's encodeURIComponent behavior.
+const FRAGMENT: &AsciiSet = &CONTROLS
+  .add(b' ')
+  .add(b'"')
+  .add(b'<')
+  .add(b'>')
+  .add(b'#')
+  .add(b'%')
+  .add(b'{')
+  .add(b'}')
+  .add(b'|')
+  .add(b'\\')
+  .add(b'^')
+  .add(b'~')
+  .add(b'[')
+  .add(b']')
+  .add(b'`')
+  .add(b';')
+  .add(b'/')
+  .add(b'?')
+  .add(b':')
+  .add(b'@')
+  .add(b'=')
+  .add(b'$')
+  .add(b'&')
+  .add(b'+')
+  .add(b',');
+
+/// Convert a device file path to a URL that can be loaded by the webview.
+///
+/// Note that `asset:` and `http://asset.localhost` must be added to [`app.security.csp`](https://v2.tauri.app/reference/config/#csp-1) in `tauri.conf.json`.
+/// Example CSP value: `"csp": "default-src 'self' ipc: http://ipc.localhost; img-src 'self' asset: http://asset.localhost"` to use the asset protocol on image sources.
+///
+/// Additionally, `"enable" : "true"` must be added to [`app.security.assetProtocol`](https://v2.tauri.app/reference/config/#assetprotocolconfig)
+/// in `tauri.conf.json` and its access scope must be defined on the `scope` array on the same `assetProtocol` object.
+///
+/// # Examples
+///
+/// ```rust,no_run
+/// use tauri::path::convert_file_src;
+/// use tauri::Manager;
+///
+/// tauri::Builder::default()
+///   .setup(|app| {
+///     let app_data_dir = app.path().app_data_dir()?;
+///     let asset_url = convert_file_src(&app_data_dir.join("assets/video.mp4").to_string_lossy(), "asset");
+///     // asset_url on macOS/Linux: "asset://localhost/..."
+///     // asset_url on Windows: "http://asset.localhost/..."
+///     Ok(())
+///   });
+/// ```
+///
+/// # Platform-specific
+///
+/// - **Windows & Android**: Returns `http://{protocol}.localhost/{encoded_path}` because
+///   these platforms do not support custom protocols like `asset://` directly. The default
+///   scheme is `http`, but if you have configured `useHttpsScheme` in your tauri.conf.json,
+///   you should use [`convert_file_src_with_scheme`] with `"https"` as the scheme.
+/// - **macOS & Linux**: Returns `{protocol}://localhost/{encoded_path}` using custom protocols.
+///
+/// # Arguments
+///
+/// * `path` - The file path to convert.
+/// * `protocol` - The protocol to use. Defaults to `"asset"` if not specified. You only need to set this when using a custom protocol.
+///
+/// # Returns
+///
+/// The URL that can be used as a source in the webview.
+pub fn convert_file_src(path: &str, protocol: &str) -> String {
+  convert_file_src_with_scheme(path, protocol, "http")
+}
+
+/// Convert a device file path to a URL with a specified scheme (http or https).
+///
+/// This is similar to [`convert_file_src`] but allows specifying the scheme for Windows and Android.
+/// Use this if you have configured `useHttpsScheme: true` in your tauri.conf.json.
+///
+/// # Examples
+///
+/// ```rust,no_run
+/// use tauri::path::convert_file_src_with_scheme;
+///
+/// // For apps with useHttpsScheme: true
+/// let url = convert_file_src_with_scheme("/path/to/file.mp4", "asset", "https");
+/// // On Windows: "https://asset.localhost/..."
+/// ```
+///
+/// # Arguments
+///
+/// * `path` - The file path to convert.
+/// * `protocol` - The protocol to use (e.g., "asset", "ipc").
+/// * `scheme` - The scheme to use on Windows/Android ("http" or "https").
+///
+/// # Returns
+///
+/// The URL that can be used as a source in the webview.
+pub fn convert_file_src_with_scheme(path: &str, protocol: &str, scheme: &str) -> String {
+  let encoded_path = utf8_percent_encode(path, FRAGMENT).to_string();
+
+  #[cfg(any(target_os = "windows", target_os = "android"))]
+  {
+    format!("{scheme}://{protocol}.localhost/{encoded_path}")
+  }
+
+  #[cfg(not(any(target_os = "windows", target_os = "android")))]
+  {
+    format!("{protocol}://localhost/{encoded_path}")
+  }
+}
 
 #[cfg(target_os = "android")]
 mod android;

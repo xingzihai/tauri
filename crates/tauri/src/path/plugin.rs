@@ -201,6 +201,23 @@ pub fn is_absolute(path: String) -> bool {
   Path::new(&path).is_absolute()
 }
 
+/// Convert a device file path to an URL that can be loaded by the webview.
+///
+/// This is the Rust equivalent of the JavaScript `convertFileSrc` function.
+///
+/// # Arguments
+///
+/// * `path` - The file path to convert.
+/// * `protocol` - The protocol to use. Defaults to `"asset"` if not specified.
+///
+/// # Returns
+///
+/// The URL that can be used as source on the webview.
+#[command(root = "crate")]
+pub fn convert_file_src(path: String, protocol: Option<String>) -> String {
+  super::convert_file_src(&path, protocol.as_deref().unwrap_or("asset"))
+}
+
 #[derive(Template)]
 #[default_template("./init.js")]
 struct InitJavascript {
@@ -230,7 +247,8 @@ pub(crate) fn init<R: Runtime>() -> TauriPlugin<R> {
       dirname,
       extname,
       basename,
-      is_absolute
+      is_absolute,
+      convert_file_src
     ])
     .js_init_script(init_js.to_string())
     .setup(|app, _api| {
@@ -309,5 +327,39 @@ mod tests {
     check(vec!["a", "/b", "c"], "a/b/c", r"a\b\c");
     check(vec!["a", "b/c", "d"], "a/b/c/d", r"a\b\c\d");
     check(vec!["a/", "b"], "a/b", r"a\b");
+  }
+
+  #[test]
+  fn convert_file_src() {
+    // Test with default protocol (asset)
+    let path = "/path/to/file.mp4";
+    let result = super::super::convert_file_src(path, "asset");
+
+    #[cfg(any(target_os = "windows", target_os = "android"))]
+    assert!(result.starts_with("http://asset.localhost/"));
+
+    #[cfg(not(any(target_os = "windows", target_os = "android")))]
+    assert!(result.starts_with("asset://localhost/"));
+
+    // Test URL encoding
+    let path_with_spaces = "/path/to/file with spaces.mp4";
+    let result = super::super::convert_file_src(path_with_spaces, "asset");
+    assert!(result.contains("%20")); // space should be encoded
+
+    // Test with custom protocol
+    let result_custom = super::super::convert_file_src(path, "ipc");
+    #[cfg(any(target_os = "windows", target_os = "android"))]
+    assert!(result_custom.starts_with("http://ipc.localhost/"));
+
+    #[cfg(not(any(target_os = "windows", target_os = "android")))]
+    assert!(result_custom.starts_with("ipc://localhost/"));
+
+    // Test with scheme variant
+    let result_https = super::super::convert_file_src_with_scheme(path, "asset", "https");
+    #[cfg(any(target_os = "windows", target_os = "android"))]
+    assert!(result_https.starts_with("https://asset.localhost/"));
+
+    #[cfg(not(any(target_os = "windows", target_os = "android")))]
+    assert!(result_https.starts_with("asset://localhost/")); // scheme doesn't affect non-Windows/Android
   }
 }
